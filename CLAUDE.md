@@ -210,5 +210,12 @@ A planilha de vendas da inauguração mostrou o que o Financeiro (Fase 5) precis
 - **Sem `<datalist>`:** a lista do navegador só mostra opções que combinam com o que já está escrito (a seta "some" depois de escolher). Categoria de produto/serviço usa `CampoCategoria` (`components/campo-categoria.tsx`: lista com todas + "+ Nova categoria…"); cliente usa `CampoCliente`.
 - **Formulários não resetam:** usar `<form onSubmit={semResetar(action)}>` (`lib/form.ts`), nunca `action={action}` — o React 19 limpa o formulário depois de cada envio e, num aviso/erro, a tela voltava com campos errados (horário 00:00, WhatsApp vazio) enquanto o estado guardava os antigos.
 - **Lis — tira-dúvidas grátis (só admin)** (`/ajuda`, menu "Lis"): **sem IA** (decisão da Marilia: não usar IA paga). Respostas prontas em `src/lib/ajuda-faq.ts` (~40 perguntas sobre regras, definições, como fazer e o que a Ana ajusta × pedir à Marilia) + busca no navegador (`buscarFaq`, `parecidas`; `precisaDosDados` manda perguntas de números para "veja em Resultados/Financeiro/Clientes"). Não achou: sugere perguntas parecidas. **Ao mudar uma regra do sistema, atualizar a resposta em `ajuda-faq.ts`.** (A versão com IA — rota `/api/ajuda`, ferramentas de dados — existe no histórico do Git, PRs #42–#46, se um dia quiserem.)
+- **PENDÊNCIAS pedidas pela Marilia (analisadas, fazer quando ela mandar):**
+  1. Meta de dezembro: tirar Contador e Jocélia, Luz média R$ 350 — proposta: contas fixas com "vale a partir de / até" (não mexer no histórico de novembro).
+  2. Aba "Fechamento do mês" no Financeiro: entradas reais (bruto/taxas/líquido), saídas reais (dia a dia × investimento × caução), resultado, previsto × realizado por conta fixa, conferências (contas não pagas, pendências do extrato), "Fechar mês" opcional (só registra, não trava).
+  3. Exportar para Google Planilhas: recomendação = abrir o Excel no Planilhas; se quiser botão, conta de serviço do Google + pasta no Drive (só financeiro). Nunca link público (LGPD).
+  4. Pagamento dividido (2+ formas): "Dividir o pagamento" no Concluído e no Registrar venda → lançamentos ligados (`grupo`), contar como 1 atendimento/visita/ticket; + campo observação (migração). Por enquanto: Concluído com a 1ª parte + venda "Outro" com a 2ª, explicando na descrição.
+  5. Filtro **por mês** em Resultados (hoje só Desde/Até) e onde faltar no Financeiro (o Caixa já tem Mês).
+  6. Tirar a Black LS da agenda (acabou 30/11) — `desativarBlackLS`.
 - Variáveis de ambiente: ver `.env.example`.
 - Antes de commitar: `npm run lint` e `npm run build`.
