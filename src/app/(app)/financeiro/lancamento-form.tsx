@@ -127,6 +127,8 @@ function LancamentoForm({
   const [descricao, setDescricao] = useState(lancamento?.descricao ?? "");
   const [produtoId, setProdutoId] = useState(lancamento?.produto_id ?? "");
   const [quantidade, setQuantidade] = useState(lancamento?.quantidade ?? 1);
+  // Mais produtos na mesma venda (só em venda nova): cada um vira um lançamento no caixa
+  const [extras, setExtras] = useState<{ produtoId: string; quantidade: number }[]>([]);
   const [servicosEscolhidos, setServicosEscolhidos] = useState<string[]>([]);
   // Valor vem da tabela; "Valor diferenciado" libera para digitar (desconto, cortesia, preço combinado).
   const [valorDiferenciado, setValorDiferenciado] = useState(!!lancamento);
@@ -169,9 +171,11 @@ function LancamentoForm({
   const precoServicos = (nomes: string[]) =>
     nomes.reduce((t, n) => t + (tabelaServicos.find((x) => x.nome === n)?.preco ?? 0), 0);
   // Preço de tabela do que foi escolhido (produto × quantidade ou soma dos serviços)
+  const precoDe = (id: string) => dados.produtos.find((x) => x.id === id)?.preco ?? 0;
+  const extrasValidos = vendeProduto && !vendeCurso && !lancamento ? extras.filter((x) => x.produtoId) : [];
   const valorTabela = vendeProduto
     ? produtoEscolhido
-      ? produtoEscolhido.preco * quantidade
+      ? produtoEscolhido.preco * quantidade + extrasValidos.reduce((t, x) => t + precoDe(x.produtoId) * x.quantidade, 0)
       : null
     : vendeServico && servicosEscolhidos.length > 0
       ? precoServicos(servicosEscolhidos)
@@ -182,12 +186,26 @@ function LancamentoForm({
   const valorComRepasse = taxa > 0 && base > 0 ? Math.ceil((base / (1 - taxa / 100)) * 100) / 100 : 0;
   const repassando = valorComRepasse > 0 && Math.abs(valor - valorComRepasse) < 0.005;
 
+  /** Descrição e valor da venda a partir do produto principal + os outros produtos. */
+  function recalcularProdutos(id: string, qtd: number, outros: { produtoId: string; quantidade: number }[]) {
+    const todos = [{ produtoId: id, quantidade: qtd }, ...outros].filter((x) => x.produtoId);
+    const nomes = todos.map((x) => {
+      const p = dados.produtos.find((y) => y.id === x.produtoId);
+      return p ? (x.quantidade > 1 ? `${x.quantidade}x ${p.nome}` : p.nome) : "";
+    });
+    setDescricao(nomes.filter(Boolean).join(" + "));
+    if (!valorDiferenciado) setValorTexto(numeroParaCampo(todos.reduce((t, x) => t + precoDe(x.produtoId) * x.quantidade, 0)));
+  }
+
   function escolherProduto(id: string, qtd = quantidade) {
     setProdutoId(id);
-    const p = dados.produtos.find((x) => x.id === id);
-    if (!p) return;
-    setDescricao(qtd > 1 ? `${qtd}x ${p.nome}` : p.nome);
-    if (!valorDiferenciado) setValorTexto(numeroParaCampo(p.preco * qtd));
+    if (!dados.produtos.some((x) => x.id === id)) return;
+    recalcularProdutos(id, qtd, extras);
+  }
+
+  function mudarExtras(novos: { produtoId: string; quantidade: number }[]) {
+    setExtras(novos);
+    recalcularProdutos(produtoId, quantidade, novos);
   }
 
   function mudarServicos(nomes: string[]) {
@@ -212,6 +230,7 @@ function LancamentoForm({
     setCategoria(t === "entrada" ? "Produto" : "Outros");
     setServicosEscolhidos([]);
     setProdutoId("");
+    setExtras([]);
   }
 
   function cancelar(valorCancelado: boolean) {
@@ -233,6 +252,13 @@ function LancamentoForm({
       <input type="hidden" name="parcelas" value={forma === "credito_parcelado" ? parcelas : 1} />
       <input type="hidden" name="produto_id" value={vendeProduto ? produtoId : ""} />
       <input type="hidden" name="quantidade" value={vendeProduto ? quantidade : 1} />
+      {extrasValidos.length > 0 && (
+        <input
+          type="hidden"
+          name="outros_produtos"
+          value={JSON.stringify(extrasValidos.map((x) => ({ produto_id: x.produtoId, quantidade: x.quantidade })))}
+        />
+      )}
 
       <fieldset disabled={bloqueado} className="min-w-0 space-y-4">
         <div className="grid grid-cols-2 gap-2">
@@ -311,6 +337,77 @@ function LancamentoForm({
                 O sistema tem só {produtoEscolhido.estoque} em estoque. Dá para registrar mesmo
                 assim; confira no próximo inventário.
               </p>
+            )}
+            {/* Outros produtos na mesma venda */}
+            {!vendeCurso && !lancamento && (
+              <div className="space-y-3">
+                {extras.map((x, k) => {
+                  const p = dados.produtos.find((y) => y.id === x.produtoId);
+                  return (
+                    <div key={k} className="space-y-2 border-t pt-3">
+                      <div className="flex items-center justify-between">
+                        <Label htmlFor={`produto-${k}`}>Produto {k + 2}</Label>
+                        <button
+                          type="button"
+                          onClick={() => mudarExtras(extras.filter((_, j) => j !== k))}
+                          className="text-muted-foreground flex items-center gap-1 text-xs underline"
+                        >
+                          <X className="size-3.5" /> Tirar
+                        </button>
+                      </div>
+                      <NativeSelect
+                        id={`produto-${k}`}
+                        value={x.produtoId}
+                        onChange={(e) => mudarExtras(extras.map((y, j) => (j === k ? { ...y, produtoId: e.target.value } : y)))}
+                      >
+                        <option value="">Escolha o produto…</option>
+                        {opcoesProduto.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.nome} · {formatMoeda(o.preco)}
+                            {o.controla_estoque ? ` · ${o.estoque} em estoque` : ""}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm font-medium">Quantidade</span>
+                        <span className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label="Menos"
+                            onClick={() => mudarExtras(extras.map((y, j) => (j === k ? { ...y, quantidade: Math.max(1, y.quantidade - 1) } : y)))}
+                          >
+                            −
+                          </Button>
+                          <span className="w-9 text-center text-lg font-semibold tabular-nums">{x.quantidade}</span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label="Mais"
+                            onClick={() => mudarExtras(extras.map((y, j) => (j === k ? { ...y, quantidade: y.quantidade + 1 } : y)))}
+                          >
+                            +
+                          </Button>
+                        </span>
+                      </div>
+                      {p?.controla_estoque && p.estoque - x.quantidade < 0 && (
+                        <p className="text-sm text-amber-800">O sistema tem só {p.estoque} em estoque.</p>
+                      )}
+                    </div>
+                  );
+                })}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  disabled={!produtoId}
+                  onClick={() => mudarExtras([...extras, { produtoId: "", quantidade: 1 }])}
+                >
+                  + Adicionar outro produto
+                </Button>
+              </div>
             )}
             {produtoEscolhido?.controla_estoque && (
               <p className="text-muted-foreground text-xs">O estoque é baixado ao registrar.</p>
