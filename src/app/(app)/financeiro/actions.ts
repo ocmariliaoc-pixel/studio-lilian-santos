@@ -24,6 +24,14 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
   const parcelas = Number(formData.get("parcelas") ?? 1);
   const produtoTexto = String(formData.get("produto_id") ?? "");
   const quantidade = Number(formData.get("quantidade") ?? 1);
+  // Mais produtos na mesma venda (venda nova): [{ produto_id, quantidade }]
+  let outros: { produto_id: string; quantidade: number }[] = [];
+  try {
+    const bruto = JSON.parse(String(formData.get("outros_produtos") ?? "[]"));
+    outros = Array.isArray(bruto) ? bruto : [];
+  } catch {
+    return falha("Produtos inválidos.");
+  }
   const whatsapp = normalizarTelefone(String(formData.get("cliente_whatsapp") ?? "")) || null;
 
   if (tipo !== "entrada" && tipo !== "saida") return falha("Escolha entrada ou saída.");
@@ -80,6 +88,48 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
   // Nova cliente: guarda o WhatsApp (sem apagar um número que já estava salvo)
   if (clienteId && whatsapp && !clienteNova)
     await supabase.from("clientes").update({ whatsapp }).eq("id", clienteId).is("whatsapp", null);
+
+  // Venda com vários produtos: um lançamento por produto (o estoque baixa de cada um; a conferência
+  // com o extrato soma os lançamentos da mesma cliente). O valor total é dividido pelo preço de tabela.
+  if (!id && ehVendaProduto && outros.length > 0) {
+    const itens = [{ produto_id: produtoTexto, quantidade }, ...outros];
+    if (itens.length > 20) return falha("No máximo 20 produtos por venda.");
+    for (const i of itens)
+      if (!/^[0-9a-f-]{36}$/i.test(String(i.produto_id)) || !Number.isInteger(i.quantidade) || i.quantidade < 1 || i.quantidade > 999)
+        return falha("Confira os produtos e as quantidades.");
+    const { data: prods, error: eProd } = await supabase
+      .from("produtos")
+      .select("id, nome, preco")
+      .in("id", [...new Set(itens.map((i) => i.produto_id))]);
+    if (eProd) return falha(mensagemErroBanco(eProd));
+    const info = new Map((prods ?? []).map((p) => [p.id as string, { nome: p.nome as string, preco: Number(p.preco) }]));
+    if (itens.some((i) => !info.has(i.produto_id))) return falha("Produto não encontrado.");
+    const tabela = itens.map((i) => info.get(i.produto_id)!.preco * i.quantidade);
+    const somaTabela = tabela.reduce((t, v) => t + v, 0);
+    const totalCentavos = Math.round(dados.valor * 100);
+    // centavos por item, proporcional à tabela; a sobra do arredondamento vai para o último
+    const centavos = tabela.map((v) => (somaTabela > 0 ? Math.round((totalCentavos * v) / somaTabela) : 0));
+    centavos[centavos.length - 1] += totalCentavos - centavos.reduce((t, c) => t + c, 0);
+    const linhas = itens.map((i, k) => {
+      const { nome } = info.get(i.produto_id)!;
+      return {
+        ...registro,
+        descricao: i.quantidade > 1 ? `${i.quantidade}x ${nome}` : nome,
+        produto_id: i.produto_id,
+        quantidade: i.quantidade,
+        valor: centavos[k] / 100,
+        forma_pagamento: centavos[k] > 0 ? dados.forma_pagamento : null,
+        parcelas: centavos[k] > 0 ? dados.parcelas : 1,
+        criado_por: perfil.id,
+      };
+    });
+    const { error: eIns } = await supabase.from("lancamentos").insert(linhas);
+    if (eIns) return falha(mensagemErroBanco(eIns));
+    revalidatePath("/financeiro");
+    revalidatePath("/produtos");
+    revalidatePath("/clientes");
+    return sucesso();
+  }
 
   const { error, count } = id
     ? await supabase.from("lancamentos").update(registro, { count: "exact" }).eq("id", id)
