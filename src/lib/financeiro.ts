@@ -291,3 +291,17 @@ export function balancoMensal(lancamentos: Lancamento[]): LinhaBalanco[] {
       };
     });
 }
+
+// ---------------------------------------------------------------------------
+// Venda paga com duas formas: a 2ª parte vira outro lançamento com esta marca no fim da descrição
+// ---------------------------------------------------------------------------
+export const MARCA_SEGUNDA_FORMA = " (2ª forma de pagamento)";
+
+export function ehSegundaForma(descricao: string | null | undefined) {
+  return !!descricao && descricao.endsWith(MARCA_SEGUNDA_FORMA);
+}
+
+/** Descrição sem a marca da 2ª forma e sem a observação (" — Obs: …"). */
+export function descricaoLimpa(descricao: string) {
+  return descricao.replace(MARCA_SEGUNDA_FORMA, "").replace(/\s+—\s+Obs:.*$/, "").trim();
+}

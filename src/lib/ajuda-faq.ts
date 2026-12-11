@@ -131,7 +131,7 @@ export const FAQ: Faq[] = [
     pergunta: "Como lanço uma venda de produto (ou com desconto)?",
     termos: ["venda", "produto", "desconto", "vender", "registrar", "diferenciado", "brinco"],
     resposta:
-      "No Início, toque em **Registrar nova venda**:\n1. Em **Venda**, escolha o produto (o valor já vem). Para vender mais de um, toque em **+ Adicionar outro produto**.\n2. Para dar desconto, marque **Valor diferenciado** e digite o valor.\n3. Escolha a cliente (opcional) e a forma de pagamento.\n\nServiço **não** se lança aqui: ele entra no caixa ao marcar **Concluído** na Agenda.",
+      "No Início, toque em **Registrar nova venda**:\n1. Em **Venda**, escolha o produto (o valor já vem). Para vender mais de um, toque em **+ Adicionar outro produto**.\n2. Para dar desconto, marque **Valor diferenciado** e digite o valor.\n3. Escolha a cliente (opcional) e a forma de pagamento. Se pagou com duas formas (ex.: R$ 10 em dinheiro e o resto no Pix), marque **Pagou com duas formas**, escolha a 2ª e quanto foi nela.\n4. Use **Observação** para anotar qualquer detalhe.\n\nServiço **não** se lança aqui: ele entra no caixa ao marcar **Concluído** na Agenda.",
   },
   {
     pergunta: "Como lanço uma despesa?",
