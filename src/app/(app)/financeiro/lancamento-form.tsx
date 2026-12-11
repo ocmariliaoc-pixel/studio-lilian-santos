@@ -133,6 +133,11 @@ function LancamentoForm({
   // Valor vem da tabela; "Valor diferenciado" libera para digitar (desconto, cortesia, preço combinado).
   const [valorDiferenciado, setValorDiferenciado] = useState(!!lancamento);
   const bloqueado = !podeEditar || lancamento?.cancelado;
+  // Venda nova: observação e pagamento em duas formas (ex.: R$ 10 em dinheiro + o resto no Pix)
+  const [observacao, setObservacao] = useState("");
+  const [dividir, setDividir] = useState(false);
+  const [forma2, setForma2] = useState<FormaPagamento | "">("");
+  const [valor2Texto, setValor2Texto] = useState("");
 
   useEffect(() => {
     if (state.ok) {
@@ -185,6 +190,11 @@ function LancamentoForm({
   const base = valorTabela ?? 0;
   const valorComRepasse = taxa > 0 && base > 0 ? Math.ceil((base / (1 - taxa / 100)) * 100) / 100 : 0;
   const repassando = valorComRepasse > 0 && Math.abs(valor - valorComRepasse) < 0.005;
+  const podeDividir = tipo === "entrada" && !lancamento && valor > 0;
+  const valor2 = parseNumeroBR(valor2Texto) ?? 0;
+  const valor1 = dividir && podeDividir ? Math.round((valor - valor2) * 100) / 100 : valor;
+  const taxa2 = forma2 ? (ativas.find((t) => t.forma === forma2 && t.parcelas === 1)?.taxa_percentual ?? 0) : 0;
+  const divisaoInvalida = dividir && podeDividir && (!forma2 || valor2 <= 0 || valor2 >= valor);
 
   /** Descrição e valor da venda a partir do produto principal + os outros produtos. */
   function recalcularProdutos(id: string, qtd: number, outros: { produtoId: string; quantidade: number }[]) {
@@ -250,6 +260,13 @@ function LancamentoForm({
       <input type="hidden" name="tipo" value={tipo} />
       <input type="hidden" name="forma_pagamento" value={tipo === "entrada" ? forma : ""} />
       <input type="hidden" name="parcelas" value={forma === "credito_parcelado" ? parcelas : 1} />
+      {dividir && podeDividir && (
+        <>
+          <input type="hidden" name="dividir" value="1" />
+          <input type="hidden" name="forma2" value={forma2} />
+          <input type="hidden" name="valor2" value={valor2Texto} />
+        </>
+      )}
       <input type="hidden" name="produto_id" value={vendeProduto ? produtoId : ""} />
       <input type="hidden" name="quantidade" value={vendeProduto ? quantidade : 1} />
       {extrasValidos.length > 0 && (
@@ -548,6 +565,21 @@ function LancamentoForm({
           />
         </div>
 
+        {!lancamento && (
+          <div className="space-y-2">
+            <Label htmlFor="observacao">Observação</Label>
+            <Input
+              id="observacao"
+              name="observacao"
+              value={observacao}
+              onChange={(e) => setObservacao(e.target.value)}
+              placeholder="Opcional · ex.: R$ 10 em dinheiro e o resto no Pix"
+              maxLength={200}
+              autoComplete="off"
+            />
+          </div>
+        )}
+
         {tipo === "entrada" && (
           <div className="space-y-2">
             <Label htmlFor="cliente_nome">Cliente</Label>
@@ -591,11 +623,80 @@ function LancamentoForm({
                 ))}
               </NativeSelect>
             )}
-            {forma !== "" && valor > 0 && (
+            {forma !== "" && valor > 0 && !(dividir && podeDividir) && (
               <p className="bg-secondary/60 rounded-md px-3 py-2 text-sm">
                 Taxa {numeroParaCampo(taxa)}% · entra{" "}
                 <strong>{formatMoeda(valorLiquido(valor, taxa))}</strong>
               </p>
+            )}
+            {podeDividir && (
+              <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={dividir}
+                  onChange={(e) => setDividir(e.target.checked)}
+                  className="accent-primary size-5"
+                />
+                Pagou com duas formas
+              </label>
+            )}
+            {dividir && podeDividir && (
+              <div className="bg-secondary/40 space-y-3 rounded-lg p-3">
+                <p className="text-sm font-medium">2ª forma de pagamento</p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {formasAtivas
+                    .filter((f) => f !== "credito_parcelado")
+                    .map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setForma2(f)}
+                        className={cn(
+                          "h-11 rounded-lg border px-2 text-sm font-medium transition-colors",
+                          forma2 === f ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+                        )}
+                      >
+                        {FORMAS_PAGAMENTO[f]}
+                      </button>
+                    ))}
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="valor2">Quanto foi na 2ª forma</Label>
+                  <div className="relative">
+                    <span className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm">
+                      R$
+                    </span>
+                    <Input
+                      id="valor2"
+                      inputMode="decimal"
+                      value={valor2Texto}
+                      onChange={(e) => setValor2Texto(e.target.value)}
+                      placeholder="0,00"
+                      className="pl-9"
+                    />
+                  </div>
+                </div>
+                {valor2 > 0 && valor2 < valor && forma && forma2 ? (
+                  <ul className="bg-card space-y-1 rounded-md border px-3 py-2 text-sm">
+                    <li className="flex justify-between gap-2">
+                      <span>{forma === "credito_parcelado" ? `Crédito ${parcelas}x` : FORMAS_PAGAMENTO[forma]}</span>
+                      <span className="tabular-nums">
+                        <strong>{formatMoeda(valor1)}</strong> · entra {formatMoeda(valorLiquido(valor1, taxa))}
+                      </span>
+                    </li>
+                    <li className="flex justify-between gap-2">
+                      <span>{FORMAS_PAGAMENTO[forma2]}</span>
+                      <span className="tabular-nums">
+                        <strong>{formatMoeda(valor2)}</strong> · entra {formatMoeda(valorLiquido(valor2, taxa2))}
+                      </span>
+                    </li>
+                  </ul>
+                ) : (
+                  <p className="text-muted-foreground text-xs">
+                    Escolha a 1ª forma acima, a 2ª aqui e quanto foi nela. O resto ({formatMoeda(valor)} − 2ª) fica na 1ª.
+                  </p>
+                )}
+              </div>
             )}
             {valorComRepasse > 0 && !repassando && (
               <Button
@@ -664,7 +765,7 @@ function LancamentoForm({
             </Button>
           )}
           {!lancamento?.cancelado && (
-            <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={pending}>
+            <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={pending || divisaoInvalida}>
               {pending && <Loader2 className="animate-spin" />}
               {lancamento ? "Salvar correção" : "Registrar"}
             </Button>

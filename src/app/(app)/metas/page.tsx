@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getPerfil, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatMoeda } from "@/lib/format";
-import { dataBR, hojeISO, isDataISO, nomeMes } from "@/lib/financeiro";
+import { dataBR, descricaoLimpa, ehSegundaForma, hojeISO, isDataISO, nomeMes } from "@/lib/financeiro";
 import { CampoData } from "@/components/ui/campo-data";
 import { DIA_DE_CURSO, ehSinal } from "@/lib/agenda";
 import {
@@ -153,10 +153,14 @@ export default async function MetasPage({ searchParams }: { searchParams: Promis
       .filter((l) => l.categoria === "Serviço" && !l.agendamento_id && !ehSinal(l.descricao) && !/a identificar/i.test(l.descricao))
       .flatMap((l) => String(l.descricao).replace(/\s*\(.*?\)\s*/g, " ").split(" + ").map((nome) => ({ nome }))),
   ]);
+  const nomesProdutoSet = new Set(nomesProduto.values());
   const produtosRank = ranking(
     entradasP
       .filter((l) => l.categoria === "Produto")
+      // 2ª forma de pagamento: soma o valor no produto de mesmo nome, sem contar unidade; venda de vários produtos fica de fora
+      .filter((l) => !ehSegundaForma(l.descricao) || nomesProdutoSet.has(descricaoLimpa(String(l.descricao))))
       .map((l) => {
+        if (ehSegundaForma(l.descricao)) return { nome: descricaoLimpa(String(l.descricao)), qtd: 0, valor: Number(l.valor) };
         // vendas antigas sem produto ligado: "2x Brinco 29,90" → 2 × "Brinco"
         const m = String(l.descricao).match(/^(\d+)\s*x\s+(.+?)(\s+\d+[.,]\d{2})?$/i);
         const ligado = l.produto_id ? nomesProduto.get(l.produto_id) : undefined;
@@ -171,7 +175,7 @@ export default async function MetasPage({ searchParams }: { searchParams: Promis
     ...itensAg.filter((i) => /^curso\b/i.test(i.nome) && !DIA_DE_CURSO.test(i.nome)).map((i) => ({ nome: nomeCurso(i.nome), valor: Number(i.valor) })),
     ...entradasP
       .filter((l) => l.categoria === "Curso" && !l.agendamento_id && !ehSinal(l.descricao))
-      .map((l) => ({ nome: nomeCurso(String(l.descricao)), valor: Number(l.valor) })),
+      .map((l) => ({ nome: nomeCurso(descricaoLimpa(String(l.descricao))), qtd: ehSegundaForma(l.descricao) ? 0 : 1, valor: Number(l.valor) })),
   ]);
   // Quadros e gráficos extras do período
   const pagos = entradasP.filter((l) => Number(l.valor) > 0);

@@ -5,7 +5,7 @@ import { getPerfil } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { resolverCliente } from "@/lib/clientes-server";
 import { FORMAS_PAGAMENTO, parseNumeroBR, type FormaPagamento } from "@/lib/configuracoes";
-import { isDataISO } from "@/lib/financeiro";
+import { isDataISO, MARCA_SEGUNDA_FORMA } from "@/lib/financeiro";
 import { normalizarTelefone } from "@/lib/clientes";
 import { falha, mensagemErroBanco, sucesso, type AcaoState } from "@/lib/acoes";
 
@@ -32,6 +32,11 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
   } catch {
     return falha("Produtos inválidos.");
   }
+  // Observação (venda nova): vai no fim da descrição — ex.: "10 em dinheiro, resto no Pix"
+  const observacao = String(formData.get("observacao") ?? "").trim().replace(/\s+/g, " ").slice(0, 200);
+  // Pagou com duas formas (venda nova): 2ª forma + quanto foi nela; a 1ª fica com o resto
+  const forma2Texto = String(formData.get("forma2") ?? "");
+  const valor2 = formData.get("valor2") ? parseNumeroBR(String(formData.get("valor2"))) : null;
   const whatsapp = normalizarTelefone(String(formData.get("cliente_whatsapp") ?? "")) || null;
 
   if (tipo !== "entrada" && tipo !== "saida") return falha("Escolha entrada ou saída.");
@@ -50,6 +55,18 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
   if (forma === "credito_parcelado" && (!Number.isInteger(nParcelas) || nParcelas < 2 || nParcelas > 12))
     return falha("Escolha o número de parcelas.");
 
+  const dividir = !id && tipo === "entrada" && forma !== null && formData.get("dividir") === "1";
+  let forma2: FormaPagamento | null = null;
+  if (dividir) {
+    if (!(forma2Texto in FORMAS_PAGAMENTO) || forma2Texto === "credito_parcelado")
+      return falha("Escolha a 2ª forma de pagamento.");
+    if (valor2 == null || valor2 <= 0 || valor2 >= valor)
+      return falha("Valor da 2ª forma: maior que zero e menor que o total.");
+    forma2 = forma2Texto as FormaPagamento;
+  }
+  const valor1 = dividir && valor2 != null ? Math.round((valor - valor2) * 100) / 100 : valor;
+  const sufixoObs = !id && observacao ? ` — Obs: ${observacao}` : "";
+
   const ehVendaProduto =
     tipo === "entrada" && (categoria === "Produto" || categoria === "Curso") && produtoTexto !== "";
   if (ehVendaProduto && !/^[0-9a-f-]{36}$/i.test(produtoTexto)) return falha("Produto inválido.");
@@ -59,10 +76,10 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
   const dados = {
     tipo,
     data,
-    descricao,
+    descricao: descricao + sufixoObs,
     cliente_nome: tipo === "entrada" ? clienteNome : null,
     categoria,
-    valor: Math.round(valor * 100) / 100,
+    valor: Math.round(valor1 * 100) / 100,
     forma_pagamento: forma,
     parcelas: nParcelas,
     produto_id: ehVendaProduto ? produtoTexto : null,
@@ -85,6 +102,20 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
     dados.cliente_nome = r.nome;
   }
   const registro = clienteId ? { ...dados, cliente_id: clienteId } : dados;
+  // 2ª parte do pagamento: outro lançamento, sem produto (o estoque baixa só uma vez)
+  const segundaParte =
+    dividir && forma2 && valor2 != null
+      ? {
+          ...registro,
+          descricao: descricao + MARCA_SEGUNDA_FORMA,
+          valor: Math.round(valor2 * 100) / 100,
+          forma_pagamento: forma2,
+          parcelas: 1,
+          produto_id: null,
+          quantidade: 1,
+          criado_por: perfil.id,
+        }
+      : null;
   // Nova cliente: guarda o WhatsApp (sem apagar um número que já estava salvo)
   if (clienteId && whatsapp && !clienteNova)
     await supabase.from("clientes").update({ whatsapp }).eq("id", clienteId).is("whatsapp", null);
@@ -114,7 +145,7 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
       const { nome } = info.get(i.produto_id)!;
       return {
         ...registro,
-        descricao: i.quantidade > 1 ? `${i.quantidade}x ${nome}` : nome,
+        descricao: (i.quantidade > 1 ? `${i.quantidade}x ${nome}` : nome) + (k === 0 ? sufixoObs : ""),
         produto_id: i.produto_id,
         quantidade: i.quantidade,
         valor: centavos[k] / 100,
@@ -123,7 +154,7 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
         criado_por: perfil.id,
       };
     });
-    const { error: eIns } = await supabase.from("lancamentos").insert(linhas);
+    const { error: eIns } = await supabase.from("lancamentos").insert(segundaParte ? [...linhas, segundaParte] : linhas);
     if (eIns) return falha(mensagemErroBanco(eIns));
     revalidatePath("/financeiro");
     revalidatePath("/produtos");
@@ -133,7 +164,12 @@ export async function salvarLancamento(_: AcaoState, formData: FormData): Promis
 
   const { error, count } = id
     ? await supabase.from("lancamentos").update(registro, { count: "exact" }).eq("id", id)
-    : await supabase.from("lancamentos").insert({ ...registro, criado_por: perfil.id }, { count: "exact" });
+    : await supabase
+        .from("lancamentos")
+        .insert(
+          segundaParte ? [{ ...registro, criado_por: perfil.id }, segundaParte] : { ...registro, criado_por: perfil.id },
+          { count: "exact" }
+        );
 
   if (error) return falha(mensagemErroBanco(error));
   if (id && count === 0) return falha("Você só pode corrigir lançamentos feitos por você.");
